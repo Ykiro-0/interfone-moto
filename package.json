@@ -1,0 +1,16 @@
+{
+  "name": "interfone-moto",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interfone para fones Bluetooth de capacete, sem internet (Flutter).",
+  "type": "module",
+  "scripts": {
+    "dev:edge": "node scripts/run.mjs dev:edge",
+    "build:apk": "node scripts/run.mjs build:apk",
+    "install:android": "node scripts/run.mjs install:android",
+    "licenses": "node scripts/run.mjs licenses",
+    "doctor": "node scripts/run.mjs doctor",
+    "analyze": "node scripts/run.mjs analyze",
+    "get": "node scripts/run.mjs get"
+  }
+}
