@@ -32,6 +32,14 @@ class IntercomEngine extends ChangeNotifier {
   double remoteLevel = 0; // 0..1 voz do outro
   List<String> hostIps = const [];
 
+  // Diagnóstico mostrado na tela.
+  final Set<String> myAddresses = {}; // endereços de áudio deste celular
+  final Set<String> peerAddresses = {}; // endereços do outro celular
+  int? pingMs; // ida e volta pela rede
+  int? bufferMs; // fila de áudio recebido antes de tocar
+  double _lastJbDelay = 0;
+  double _lastJbCount = 0;
+
   final RTCVideoRenderer remoteRenderer = RTCVideoRenderer();
   bool _rendererReady = false;
 
@@ -117,10 +125,16 @@ class IntercomEngine extends ChangeNotifier {
     }
   }
 
+  void _clearAddresses() {
+    myAddresses.clear();
+    peerAddresses.clear();
+  }
+
   // -------------------------------------------------------------- anfitrião
 
   Future<void> startHost() async {
     try {
+      _clearAddresses();
       await _prepare();
       _server = SignalingServer.create();
       await _server!.start(kPort);
@@ -159,6 +173,7 @@ class IntercomEngine extends ChangeNotifier {
 
   Future<void> join(List<String> hosts, {int port = kPort}) async {
     try {
+      _clearAddresses();
       await _prepare();
       _joinHosts = hosts;
       _joinPort = port;
@@ -233,6 +248,7 @@ class IntercomEngine extends ChangeNotifier {
           await _flushCandidates();
         case 'candidate':
           final c = m['candidate'] as Map<String, dynamic>;
+          _noteAddress(peerAddresses, c['candidate'] as String? ?? '');
           final cand = RTCIceCandidate(
               c['candidate'] as String?, c['sdpMid'] as String?, c['sdpMLineIndex'] as int?);
           if (_pc == null || await _pc!.getRemoteDescription() == null) {
@@ -259,6 +275,9 @@ class IntercomEngine extends ChangeNotifier {
   Map<String, dynamic> get _rtcConfig => {
         'iceServers': <Map<String, dynamic>>[], // sem internet: só rede local
         'sdpSemantics': 'unified-plan',
+        // Voz ao vivo: fila curta e acelera para recuperar atraso acumulado.
+        'audioJitterBufferMaxPackets': 25,
+        'audioJitterBufferFastAccelerate': true,
       };
 
   Future<void> _createPeer() async {
@@ -270,6 +289,7 @@ class IntercomEngine extends ChangeNotifier {
     }
     pc.onIceCandidate = (c) {
       if (c.candidate == null) return;
+      _noteAddress(myAddresses, c.candidate!);
       _send({
         'type': 'candidate',
         'candidate': {'candidate': c.candidate, 'sdpMid': c.sdpMid, 'sdpMLineIndex': c.sdpMLineIndex},
@@ -316,7 +336,17 @@ class IntercomEngine extends ChangeNotifier {
     pc?.onIceCandidate = null;
     pc?.close();
     remoteLevel = 0;
+    pingMs = null;
+    bufferMs = null;
+    _lastJbDelay = 0;
+    _lastJbCount = 0;
     if (_rendererReady) remoteRenderer.srcObject = null;
+  }
+
+  /// Linha ICE: "candidate:<id> <comp> <proto> <prio> <ip> <porta> typ <tipo>".
+  void _noteAddress(Set<String> into, String candidate) {
+    final p = candidate.split(' ');
+    if (p.length > 4 && into.add(p[4])) notifyListeners();
   }
 
   // ---------------------------------------------------------- teste do fone
@@ -368,6 +398,7 @@ class IntercomEngine extends ChangeNotifier {
       var local = localLevel;
       var remote = remoteLevel;
       for (final r in await pc.getStats()) {
+        _readDelay(r);
         final v = r.values['audioLevel'];
         if (v is! num) continue;
         if (r.type == 'media-source') local = v.toDouble().clamp(0.0, 1.0);
@@ -381,12 +412,27 @@ class IntercomEngine extends ChangeNotifier {
         }
       }
       if (muted) local = 0;
-      if ((local - localLevel).abs() > 0.01 || (remote - remoteLevel).abs() > 0.01) {
-        localLevel = local;
-        remoteLevel = remote;
-        notifyListeners();
-      }
+      localLevel = local;
+      remoteLevel = remote;
+      notifyListeners();
     } catch (_) {}
+  }
+
+  void _readDelay(StatsReport r) {
+    if (r.type == 'candidate-pair' && r.values['state'] == 'succeeded') {
+      final rtt = r.values['currentRoundTripTime'];
+      if (rtt is num) pingMs = (rtt * 1000).round();
+    }
+    if (r.type == 'inbound-rtp') {
+      final delay = r.values['jitterBufferDelay'];
+      final count = r.values['jitterBufferEmittedCount'];
+      if (delay is num && count is num && count > _lastJbCount) {
+        // Média só do último intervalo, não da chamada inteira.
+        bufferMs = ((delay - _lastJbDelay) / (count - _lastJbCount) * 1000).round();
+        _lastJbDelay = delay.toDouble();
+        _lastJbCount = count.toDouble();
+      }
+    }
   }
 
   // ------------------------------------------------------------------ controle
