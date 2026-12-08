@@ -39,6 +39,7 @@ class IntercomEngine extends ChangeNotifier {
   int? bufferMs; // fila de áudio recebido antes de tocar
   double _lastJbDelay = 0;
   double _lastJbCount = 0;
+  String? audioOutput; // por onde o som está saindo
 
   final RTCVideoRenderer remoteRenderer = RTCVideoRenderer();
   bool _rendererReady = false;
@@ -128,6 +129,31 @@ class IntercomEngine extends ChangeNotifier {
   void _clearAddresses() {
     myAddresses.clear();
     peerAddresses.clear();
+  }
+
+  /// iPhone: manda o som para o fone Bluetooth e, sem fone, para o viva-voz.
+  /// Repete após 1,5 s porque o iOS pode trocar a rota quando o áudio inicia.
+  Future<void> _routeOutput() async {
+    if (!isMobile || defaultTargetPlatform != TargetPlatform.iOS) return;
+    for (final wait in const [Duration.zero, Duration(milliseconds: 1500)]) {
+      await Future.delayed(wait);
+      if (_stopped) return;
+      try {
+        await Helper.setSpeakerphoneOnButPreferBluetooth();
+      } catch (e) {
+        debugPrint('saida de audio: $e');
+      }
+    }
+  }
+
+  Future<void> _readOutput() async {
+    if (!isMobile) return;
+    final devices = await navigator.mediaDevices.enumerateDevices();
+    final names = [
+      for (final d in devices)
+        if (d.kind == 'audiooutput') d.label,
+    ];
+    audioOutput = names.isEmpty ? null : names.join(', ');
   }
 
   // -------------------------------------------------------------- anfitrião
@@ -307,6 +333,7 @@ class IntercomEngine extends ChangeNotifier {
       case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
         _linkWatchdog?.cancel();
         _setState(LinkState.connected, detail: 'Conectado');
+        _routeOutput();
       case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
       case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
         _setState(LinkState.joining, detail: 'Sinal fraco. Reconectando…');
@@ -357,6 +384,7 @@ class IntercomEngine extends ChangeNotifier {
     try {
       await _prepare();
       await _createLoopback();
+      _routeOutput();
       _setState(LinkState.testing, detail: 'Fale: você deve se ouvir com um pequeno atraso.');
     } catch (e) {
       await _fail(e);
@@ -414,6 +442,7 @@ class IntercomEngine extends ChangeNotifier {
       if (muted) local = 0;
       localLevel = local;
       remoteLevel = remote;
+      await _readOutput();
       notifyListeners();
     } catch (_) {}
   }

@@ -137,7 +137,7 @@ class _Idle extends StatelessWidget {
         const _HowTo(),
         const SizedBox(height: 12),
         const Center(
-            child: Text('versão 2', style: TextStyle(color: AppColors.muted, fontSize: 12))),
+            child: Text('versão 3', style: TextStyle(color: AppColors.muted, fontSize: 12))),
       ],
     );
   }
@@ -334,7 +334,7 @@ class _SessionState extends State<_Session> {
             child: Center(child: CircularProgressIndicator(color: AppColors.amber)),
           ),
         const SizedBox(height: 20),
-        if (!waitingQr && e.state != LinkState.testing) _Diagnostics(engine: e),
+        if (!waitingQr) _Diagnostics(engine: e),
         const SizedBox(height: 8),
         if (e.isMobile)
           SwitchListTile(
@@ -375,6 +375,7 @@ class _Diagnostics extends StatelessWidget {
       decoration: _cardDeco(),
       child: Text(
         'Diagnóstico\n'
+        'Saída de som: ${engine.audioOutput ?? '-'}\n'
         'Ping: ${ms(engine.pingMs)}   Fila de áudio: ${ms(engine.bufferMs)}\n'
         'Este celular: ${list(engine.myAddresses)}\n'
         'Outro celular: ${list(engine.peerAddresses)}',
